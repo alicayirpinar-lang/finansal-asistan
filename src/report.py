@@ -102,6 +102,7 @@ def build_and_send(market):
                 traceback.print_exc(limit=2)
                 storage.log_error("report.py:teknik_radar_aday",
                                   f'{aday["symbol"]} teknik aday işlenirken hata', traceback.format_exc())
+        storage.insert_pipeline_calistirma(acik_uretilen=len(acilan_semboller))
         if acilan_semboller:
             sections_sent.append("teknik_pozisyon")
     except Exception:

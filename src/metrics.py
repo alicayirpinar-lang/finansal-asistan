@@ -147,21 +147,32 @@ def portfolio_scope(ptype):
     }
 
 
-def _isabet_hesapla(gains):
-    """Bir kazanç/kayıp listesinden isabet/ortalama/expectancy hesaplar —
-    thesis_scope() ve segment kırılımı aynı formülü paylaşır."""
-    n = len(gains)
+def _isabet_hesapla(items):
+    """Bir tez listesinden (dict: pct, gun) isabet/ortalama/expectancy/süre hesaplar —
+    thesis_scope() ve segment kırılımı aynı formülü paylaşır.
+
+    20 Ağustos 2026: ortalama kazanç/kayıp tek başına eksikti — kaç günde
+    geldiği bilinmeden expectancy'yi yıllıklandırmak/yorumlamak mümkün değildi
+    (ör. varant vadesi seçimi için de gerekli bilgi). 'gun' = tez açılışından
+    son kontrolün (=sonuçlanma anının) çekildiği ana kadar geçen süre."""
+    n = len(items)
+    gains = [it["pct"] for it in items]
     kazananlar = [g for g in gains if g > 0]
     kaybedenler = [abs(g) for g in gains if g <= 0]
     isabet = len(kazananlar) / n
     ort_kazanc = sum(kazananlar) / len(kazananlar) if kazananlar else 0.0
     ort_kayip = sum(kaybedenler) / len(kaybedenler) if kaybedenler else 0.0
+    gunler = sorted(it["gun"] for it in items if it.get("gun") is not None)
+    ort_gun = sum(gunler) / len(gunler) if gunler else None
+    medyan_gun = gunler[len(gunler) // 2] if gunler else None
     return {
         "n": n,
         "isabet_orani": round(isabet, 3),
         "ort_kazanc_pct": round(ort_kazanc, 2),
         "ort_kayip_pct": round(ort_kayip, 2),
         "expectancy_pct": round(isabet * ort_kazanc - (1 - isabet) * ort_kayip, 2),
+        "ort_gun": round(ort_gun, 1) if ort_gun is not None else None,
+        "medyan_gun": round(medyan_gun, 1) if medyan_gun is not None else None,
     }
 
 
@@ -176,24 +187,32 @@ def thesis_scope():
     (kaynak × güven kırılımı, isabet_karnesi view'ıyla aynı gruplama ama
     yüzdesel büyüklüklerle) bunu görünür kılar."""
     resolved = (storage.get_client().table("theses")
-                .select("id,symbol,direction,status,entry_price_ref,kaynak,final_confidence")
+                .select("id,symbol,direction,status,entry_price_ref,kaynak,final_confidence,created_at")
                 .in_("status", ["hedefe_ulasti", "tez_bozuldu", "suresi_doldu"])
                 .not_.is_("entry_price_ref", "null").execute().data)
     gains = []
     for t in resolved:
         checks = (storage.get_client().table("thesis_checks")
-                  .select("price_at_check").eq("thesis_id", t["id"])
+                  .select("checked_at,price_at_check").eq("thesis_id", t["id"])
                   .order("checked_at", desc=True).limit(1).execute().data)
         if not checks or not checks[0]["price_at_check"]:
             continue
         ref = float(t["entry_price_ref"])
         son = float(checks[0]["price_at_check"])
         sign = 1 if t["direction"] == "yukselis" else -1
+        gun = None
+        try:
+            acilis = datetime.fromisoformat(t["created_at"].replace("Z", "+00:00"))
+            kapanis = datetime.fromisoformat(checks[0]["checked_at"].replace("Z", "+00:00"))
+            gun = round((kapanis - acilis).total_seconds() / 86400, 1)
+        except (TypeError, ValueError, KeyError):
+            pass
         gains.append({
             "symbol": t["symbol"], "status": t["status"],
             "kaynak": t.get("kaynak") or "haber",
             "final_confidence": t.get("final_confidence") or "dusuk",
             "pct": round((son - ref) / ref * 100 * sign, 2),
+            "gun": gun,
         })
 
     n = len(gains)
@@ -203,19 +222,19 @@ def thesis_scope():
                              f"expectancy ≥{MIN_THESES} tezle hesaplanır")
         return out
 
-    genel = _isabet_hesapla([g["pct"] for g in gains])
+    genel = _isabet_hesapla(gains)
     genel.pop("n", None)  # cozulmus_tez zaten ayni bilgiyi tasiyor
     out.update(genel)
 
     segment_gruplari = {}
     for g in gains:
         key = (g["kaynak"], g["final_confidence"])
-        segment_gruplari.setdefault(key, []).append(g["pct"])
+        segment_gruplari.setdefault(key, []).append(g)
     segmentler = []
-    for (kaynak, guven), pcts in segment_gruplari.items():
-        if len(pcts) < 2:  # tek örnekli segment yorum taşımaz, gösterilmez
+    for (kaynak, guven), items in segment_gruplari.items():
+        if len(items) < 2:  # tek örnekli segment yorum taşımaz, gösterilmez
             continue
-        segmentler.append({"kaynak": kaynak, "final_confidence": guven, **_isabet_hesapla(pcts)})
+        segmentler.append({"kaynak": kaynak, "final_confidence": guven, **_isabet_hesapla(items)})
     segmentler.sort(key=lambda s: -s["n"])
     out["segmentler"] = segmentler
     return out

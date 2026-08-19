@@ -131,7 +131,7 @@ function SegmentTablosu({ segmentler }: { segmentler: any[] }) {
       <table className="w-full text-sm">
         <thead className="text-zinc-500 text-xs uppercase">
           <tr>
-            {["Kaynak", "Güven", "N", "İsabet", "Ort. kazanç", "Ort. kayıp", "Expectancy"].map((h) => (
+            {["Kaynak", "Güven", "N", "İsabet", "Ort. kazanç", "Ort. kayıp", "Expectancy", "Ort. gün"].map((h) => (
               <th key={h} className="px-2 py-1 text-left font-medium">{h}</th>
             ))}
           </tr>
@@ -146,6 +146,7 @@ function SegmentTablosu({ segmentler }: { segmentler: any[] }) {
               <td className="px-2 py-1"><Pct v={s.ort_kazanc_pct} /></td>
               <td className="px-2 py-1"><Pct v={-s.ort_kayip_pct} /></td>
               <td className="px-2 py-1"><Pct v={s.expectancy_pct} /></td>
+              <td className="px-2 py-1 text-zinc-400">{s.ort_gun ?? "—"}</td>
             </tr>
           ))}
         </tbody>
@@ -171,6 +172,11 @@ function TezKarti({ row, dogrulanmisSayisi }: { row?: any; dogrulanmisSayisi: nu
               <Satir ad="Ortalama kazanç"><Pct v={m.ort_kazanc_pct} /></Satir>
               <Satir ad="Ortalama kayıp"><Pct v={-m.ort_kayip_pct} /></Satir>
               <Satir ad="Expectancy (tez başına beklenen)"><Pct v={m.expectancy_pct} /></Satir>
+              {m.ort_gun !== null && m.ort_gun !== undefined && (
+                <Satir ad="Ortalama sonuçlanma süresi">
+                  {m.ort_gun} gün (medyan {m.medyan_gun})
+                </Satir>
+              )}
               <p className="text-xs text-zinc-500 mt-2">
                 Expectancy pozitifse sistem, isabet oranı düşük olsa bile uzun vadede
                 kazandırıyor demektir (asimetrik risk/ödül sayesinde).
