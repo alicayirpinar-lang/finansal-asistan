@@ -13,7 +13,7 @@ load_dotenv()
 
 from config import (
     SYMBOLS, CORE_SYMBOLS, MAX_THESES_PER_RUN, TRIAGE_BATCH_SIZE, TRIAGE_KUME_BASI_MAKS,
-    IKINCI_DERECE_MIN_KAYNAK, IZLEME_TTL_GUN,
+    KRITIK_BATCH_TAVANI, IKINCI_DERECE_MIN_KAYNAK, IZLEME_TTL_GUN,
 )
 from src import analytics, collector, filter as f1, brain, kap, prices, retro, storage, notifier
 
@@ -189,7 +189,8 @@ def run():
     # kalitesi fazı); kritik hızlı yol elemesiz geçer.
     aday_sayisi = len(events) + len(promoted_b)
     triage_elenen = 0
-    kritik = [e for e in events if e["priority_lane"] == "kritik"]
+    kritik_havuzu = [e for e in events if e["priority_lane"] == "kritik"]
+    kritik = f1.select_diverse(kritik_havuzu, KRITIK_BATCH_TAVANI, TRIAGE_KUME_BASI_MAKS)
     normal_havuzu = [e for e in events if e["priority_lane"] != "kritik"]
     normal = f1.select_diverse(normal_havuzu, TRIAGE_BATCH_SIZE, TRIAGE_KUME_BASI_MAKS)
     huni["triaj_batch"] = len(kritik) + len(normal)

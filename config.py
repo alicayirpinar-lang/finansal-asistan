@@ -110,7 +110,7 @@ CRITICAL_KEYWORDS = [
     "boğaz kapat", "strait clos", "hürmüz kapat",
     "olağanüstü faiz", "emergency rate",
     "askeri operasyon başla", "military operation launch",
-    "nükleer", "nuclear strike",
+    "nükleer saldırı", "nuclear strike",
     "sıkıyönetim", "martial law",
     "temerrüt", "default on debt",
 ]
@@ -191,6 +191,14 @@ DIRECT_FRESHNESS_HALFLIFE_H = 168  # direkt eşleşme tazelik yarı ömrü (saat
 # haberinin 10+ bankaya yayılması) tüm tavanı yemesini önler.
 TRIAGE_BATCH_SIZE     = 25      # tek triyaj çağrısına giden max olay
 TRIAGE_KUME_BASI_MAKS = 2       # aynı haber kümesinden (cluster_id) triyaja en fazla kaç olay girer
+
+# 27 Ağustos 2026: "kritik" şeridi triyajdan hiç geçmiyor VE tavansızdı — tek bir
+# yanlış-pozitif kritik olay ("nükleer enerji" haberi, savaş/saldırı değil) tema
+# yoluyla 200+ sembole yayılıp 3 çalıştırmayı üst üste 60+ Gemini limitine
+# takıp o günün bütçesini boşa harcadı. Artık normal şeridiyle aynı çeşitlilik
+# mantığıyla (select_diverse) sınırlanıyor — gerçek bir acil durumda bile
+# tek bir haber kümesinin tüm bütçeyi yemesi engellenir.
+KRITIK_BATCH_TAVANI   = 30
 
 KATEGORI_AGIRLIK = {"jeopolitik": 1.0, "makro": 0.9, "sirket": 0.8, "sektor": 0.7, "takvimli": 0.6}
 

@@ -398,7 +398,23 @@ def draft_chain(event, snapshot=None):
         source_count=event["source_count"], snapshot=_snapshot_text(snapshot),
         buyukluk_kural=_buyukluk_kural(event["market"]),
     )
-    return _parse_json(_call(prompt, call_type="taslak"))
+    draft = _parse_json(_call(prompt, call_type="taslak"))
+    _normalize_buyukluk(draft)
+    return draft
+
+
+def _normalize_buyukluk(draft):
+    """AI 'alt, üst' sırasını bazen ters verir (ör. düşüş tezinde [-1.5,-3.0] —
+    sayısal olarak alt > üst) — bu hem merge()'ün üst-sınır eşik kontrolünü hem de
+    storage.insert_thesis()'in numrange sütununa (target_range_pct) yazmasını
+    bozuyordu (28 Ağustos 2026, GARAN: Postgres 'lower bound must be <= upper
+    bound' hatası). Tek noktadan garanti altına alınır, ayrı ayrı her tüketicide
+    değil."""
+    try:
+        alt, ust = draft["buyukluk_araligi_pct"]
+        draft["buyukluk_araligi_pct"] = sorted([float(alt), float(ust)])
+    except (TypeError, ValueError, KeyError, IndexError):
+        pass
 
 
 def red_team(event, draft, snapshot=None):
