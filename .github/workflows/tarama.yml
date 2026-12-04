@@ -26,6 +26,10 @@ jobs:
   tarama:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # actions: write — aşağıdaki "açık tut" adımı için (gh workflow enable).
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -42,3 +46,18 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           TETIK_KAYNAK: ${{ inputs.kaynak || 'zamanlayici' }}
+      # 4 Aralık 2026: GitHub, açık (public) depolarda 60 gün commit olmayınca
+      # `schedule:` tetikleyicili akışları kendiliğinden kapatıyor
+      # (disabled_inactivity). takip ve rapor 31 Ekim'de böyle kapanıp 5 hafta
+      # sessizce durdu — tezler üretildi ama hiçbiri takip edilmedi. tarama dış
+      # tetikleyiciyle çalıştığı için bu kuraldan etkilenmiyor; her koşuda ikisini
+      # yeniden etkinleştirir (zaten açıksa işlem yapmaz). Ana adım başarısız
+      # olsa bile çalışır, kendisi başarısız olursa taramayı kırmaz.
+      - name: takip/rapor akışlarını açık tut
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow enable takip.yml --repo "$GITHUB_REPOSITORY"
+          gh workflow enable rapor.yml --repo "$GITHUB_REPOSITORY"
