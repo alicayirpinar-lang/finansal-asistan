@@ -285,6 +285,21 @@ def _piyasa_kiyasi(gains):
     }
 
 
+def _sonuc_kontrolu(t):
+    """Tezi SONUÇLANDIRAN kontrol satırı (result == status); yoksa en son
+    kontrol. 4 Aralık 2026: eskiden her zaman en son kontrol alınıyordu —
+    geçmiş kapanışla düzeltilen tezlerde düzeltme satırı daha eski tarihli
+    olduğundan sonraki kontroller onu gölgeliyordu."""
+    tablo = storage.get_client().table("thesis_checks")
+    satir = (tablo.select("checked_at,price_at_check").eq("thesis_id", t["id"])
+             .eq("result", t["status"]).order("checked_at", desc=True)
+             .limit(1).execute().data)
+    if satir:
+        return satir
+    return (tablo.select("checked_at,price_at_check").eq("thesis_id", t["id"])
+            .order("checked_at", desc=True).limit(1).execute().data)
+
+
 def thesis_scope():
     """Çözülmüş tezlerden isabet + expectancy (plan 7.4). Deneme portföyünden
     bağımsızdır — sistemin öğrenme/başarı ölçüsü tezlerin kendisidir.
@@ -301,9 +316,7 @@ def thesis_scope():
                 .not_.is_("entry_price_ref", "null").execute().data)
     gains = []
     for t in resolved:
-        checks = (storage.get_client().table("thesis_checks")
-                  .select("checked_at,price_at_check").eq("thesis_id", t["id"])
-                  .order("checked_at", desc=True).limit(1).execute().data)
+        checks = _sonuc_kontrolu(t)
         if not checks or not checks[0]["price_at_check"]:
             continue
         ref = float(t["entry_price_ref"])

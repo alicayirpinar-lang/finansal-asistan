@@ -412,7 +412,10 @@ def _normalize_buyukluk(draft):
     değil."""
     try:
         alt, ust = draft["buyukluk_araligi_pct"]
-        draft["buyukluk_araligi_pct"] = sorted([float(alt), float(ust)])
+        # 4 Aralık 2026: büyüklüğe (mutlak değer) çevrilir — yönü "yon" taşır.
+        # Yalnız sıralamak eksi aralıklarda 2. elemanı KÜÇÜK büyüklük yapıyordu
+        # ([-5,-2] → üst=-2); merge()'ün eşiği ve takibin hedefi buna bakıyor.
+        draft["buyukluk_araligi_pct"] = sorted([abs(float(alt)), abs(float(ust))])
     except (TypeError, ValueError, KeyError, IndexError):
         pass
 
@@ -467,7 +470,7 @@ def merge(event, draft, redteam):
         return final, "gozlem", "iptal_edildi", f'red-team: olay önemsiz — {onemlilik.get("aciklama", "")[:150]}'
 
     try:
-        ust = abs(float(draft["buyukluk_araligi_pct"][1]))
+        ust = max(abs(float(x)) for x in draft["buyukluk_araligi_pct"])
     except (TypeError, ValueError, IndexError, KeyError):
         ust = 0.0
     esik = 0.0 if event["market"] == "BIST" else MIN_ETKI_PCT_US

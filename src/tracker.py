@@ -13,8 +13,18 @@ _UFUK_GUN = {"gun": 1, "hafta": 7, "ay": 30}
 
 
 def _parse_range(numrange_str):
-    m = re.match(r"[\[\(]\s*([\d.]+)\s*,\s*([\d.]+)", str(numrange_str))
-    return (float(m.group(1)), float(m.group(2))) if m else (10.0, 20.0)
+    """Hedef bandı, kazanç yüzdesi cinsinden (alt, üst) — her zaman artı.
+
+    4 Aralık 2026: desen eksi işaretini tanımıyordu. Düşüş tezlerinin çoğu
+    aralığı eksiyle kaydediyor ([-5,-2] = %2-5 düşüş); eşleşme olmayınca
+    varsayılan %10-20 hedef uygulanıyordu. Bu tezlerin hedef oranı %3.9'da
+    kaldı (artı aralıklı düşüş tezlerinde %40.7). Aralık büyüklüktür; yönü
+    tezin direction alanı taşır, gain_pct de zaten yöne göre işaretlenir."""
+    m = re.match(r"[\[\(]\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)", str(numrange_str))
+    if not m:
+        return (10.0, 20.0)
+    alt, ust = sorted((abs(float(m.group(1))), abs(float(m.group(2)))))
+    return (alt, ust)
 
 
 def _horizon_days(draft):
