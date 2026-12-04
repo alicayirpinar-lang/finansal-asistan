@@ -12,11 +12,14 @@ async function metrikGecmisi(): Promise<Record<string, any[]>> {
   // 31 Temmuz 2026: eskiden sadece EN SON anlık görüntü tutuluyordu — rapor/
   // takip turlarında günde ~4 kez yazılan geçmiş hiç kullanılmıyordu. Artık
   // tüm geçmiş çekilip getiri eğrisi (Sparkline) için kullanılıyor.
+  // 4 Aralık 2026: artan sırada limit(500) EN ESKİ 500 satırı getiriyordu —
+  // tablo 500'ü geçince sayfa sessizce eski bir anlık görüntüde donardı.
+  // En yeni 500 çekilip eğri için eskiden yeniye çevriliyor.
   const { data } = await db().from("portfolio_metrics")
     .select("scope,metrics,computed_at")
-    .order("computed_at", { ascending: true }).limit(500);
+    .order("computed_at", { ascending: false }).limit(500);
   const out: Record<string, any[]> = {};
-  for (const row of data ?? []) {
+  for (const row of (data ?? []).reverse()) {
     (out[row.scope] ??= []).push(row);
   }
   return out;
@@ -131,7 +134,7 @@ function SegmentTablosu({ segmentler }: { segmentler: any[] }) {
       <table className="w-full text-sm">
         <thead className="text-zinc-500 text-xs uppercase">
           <tr>
-            {["Kaynak", "Güven", "N", "İsabet", "Ort. kazanç", "Ort. kayıp", "Expectancy", "Ort. gün"].map((h) => (
+            {["Kaynak", "Güven", "N", "İsabet", "Ort. kazanç", "Ort. kayıp", "Expectancy", "Alfa", "Ort. gün"].map((h) => (
               <th key={h} className="px-2 py-1 text-left font-medium">{h}</th>
             ))}
           </tr>
@@ -146,11 +149,101 @@ function SegmentTablosu({ segmentler }: { segmentler: any[] }) {
               <td className="px-2 py-1"><Pct v={s.ort_kazanc_pct} /></td>
               <td className="px-2 py-1"><Pct v={-s.ort_kayip_pct} /></td>
               <td className="px-2 py-1"><Pct v={s.expectancy_pct} /></td>
+              <td className="px-2 py-1"><Pct v={s.ort_alfa_pct} /></td>
               <td className="px-2 py-1 text-zinc-400">{s.ort_gun ?? "—"}</td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+const yuzde = (v: number) => Math.round(v * 1000) / 10;
+
+function Puan({ v }: { v: number | null | undefined }) {
+  if (v === null || v === undefined) return <span className="text-zinc-500">—</span>;
+  const p = yuzde(v);
+  return <span className={p >= 0 ? "text-emerald-400" : "text-red-400"}>{p >= 0 ? "+" : ""}{p} puan</span>;
+}
+
+function kiyasYorumu(g: any): string {
+  const parcalar: string[] = [];
+  const z = g.mcnemar_z;
+  if (z === null || z === undefined || Math.abs(z) < 1.96) {
+    parcalar.push("Yön tahmini, \"hep yükselir\" kuralından istatistiksel olarak ayırt edilemiyor.");
+  } else if (z > 0) {
+    parcalar.push("Yön tahmini, \"hep yükselir\" kuralından anlamlı biçimde iyi.");
+  } else {
+    parcalar.push("Yön tahmini, \"hep yükselir\" kuralından anlamlı biçimde kötü.");
+  }
+  const ga = g.alfa_ga95;
+  if (!ga) return parcalar.join(" ");
+  if (ga[0] > 0) parcalar.push("Hisse seçimi endeksi anlamlı biçimde geçiyor.");
+  else if (ga[1] < 0) parcalar.push("Hisse seçimi endeksin anlamlı biçimde gerisinde — endeks daha iyi.");
+  else parcalar.push("Hisse seçiminin endekse katkısı sıfırdan ayırt edilemiyor.");
+  return parcalar.join(" ");
+}
+
+const KIRILIM_ADI: Record<string, string> = {
+  yukselis: "Yükseliş tezleri", dusus: "Düşüş tezleri", BIST: "BIST (XU100)", US: "ABD (S&P 500)",
+};
+
+function KiyasBolumu({ k }: { k?: any }) {
+  if (!k?.genel) return null;
+  const g = k.genel;
+  const satirlar = [...Object.entries(k.yonler ?? {}), ...Object.entries(k.piyasalar ?? {})] as [string, any][];
+  return (
+    <div className="mt-4 border-t border-zinc-800 pt-3">
+      <h3 className="text-xs font-semibold text-zinc-400 uppercase mb-1">Piyasaya göre kıyas</h3>
+      <p className="text-xs text-zinc-500 mb-2">
+        Aynı tezler, aynı tarih aralıkları. Kıyas noktası %50 değil: hisseler genelde
+        yükseldiği için hiç bakmadan &quot;hep yükselir&quot; demek de %50&apos;nin üstünde
+        isabet alır. Getiri de endeksin aynı aralıktaki hareketinden ayrıştırılır.
+      </p>
+      <Satir ad="Sistemin isabeti">%{yuzde(g.sistem_isabet)}</Satir>
+      <Satir ad={"\"Hep yükselir\" deseydik"}>%{yuzde(g.hep_yukselir_isabet)}</Satir>
+      <Satir ad="Fazla isabet (asıl yön becerisi)"><Puan v={g.fazla_isabet} /></Satir>
+      <div className="border-t border-zinc-800 my-2" />
+      <Satir ad="Tez başına ortalama getiri"><Pct v={g.ort_getiri_pct} /></Satir>
+      <Satir ad="↳ endeksin tez yönündeki katkısı"><Pct v={g.ort_endeks_katkisi_pct} /></Satir>
+      <Satir ad="↳ hisse seçiminden gelen (alfa)"><Pct v={g.ort_alfa_pct} /></Satir>
+      {g.alfa_ga95 && (
+        <Satir ad="Alfa, %95 güven aralığı">%{g.alfa_ga95[0]} … %{g.alfa_ga95[1]}</Satir>
+      )}
+      <p className="text-xs text-amber-300/90 mt-2">{kiyasYorumu(g)}</p>
+      {satirlar.length > 0 && (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-zinc-500 text-xs uppercase">
+              <tr>
+                {["Kırılım", "N", "İsabet", "Hep yükselir", "Fazla", "Ort. getiri", "Endeks", "Alfa"].map((h) => (
+                  <th key={h} className="px-2 py-1 text-left font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {satirlar.map(([ad, s]) => (
+                <tr key={ad} className="border-t border-zinc-800">
+                  <td className="px-2 py-1 text-zinc-300">{KIRILIM_ADI[ad] ?? ad}</td>
+                  <td className="px-2 py-1 text-zinc-400">{s.n}</td>
+                  <td className="px-2 py-1">%{yuzde(s.sistem_isabet)}</td>
+                  <td className="px-2 py-1 text-zinc-400">%{yuzde(s.hep_yukselir_isabet)}</td>
+                  <td className="px-2 py-1"><Puan v={s.fazla_isabet} /></td>
+                  <td className="px-2 py-1"><Pct v={s.ort_getiri_pct} /></td>
+                  <td className="px-2 py-1"><Pct v={s.ort_endeks_katkisi_pct} /></td>
+                  <td className="px-2 py-1"><Pct v={s.ort_alfa_pct} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {k.olculemeyen > 0 && (
+        <p className="text-[10px] text-zinc-600 mt-1">
+          {k.olculemeyen} tez endeks verisi bulunamadığı için kıyasa girmedi.
+        </p>
+      )}
     </div>
   );
 }
@@ -183,6 +276,7 @@ function TezKarti({ row, dogrulanmisSayisi }: { row?: any; dogrulanmisSayisi: nu
               </p>
             </>
           )}
+          <KiyasBolumu k={m.kiyas} />
           <SegmentTablosu segmentler={m.segmentler} />
           {dogrulanmisSayisi > 0 && (
             <p className="text-xs text-sky-400 mt-3">

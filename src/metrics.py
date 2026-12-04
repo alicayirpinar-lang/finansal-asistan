@@ -9,8 +9,9 @@ Her rapor turunda hesaplanıp portfolio_metrics'e anlık görüntü yazılır;
 dashboard son kaydı okur. Az veriyle dürüst davranır: hesaplanamayan metrik
 None kalır ve 'notlar' alanında nedeni yazar.
 """
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
+import pandas as pd
 import yfinance as yf
 
 from src import prices, storage
@@ -176,6 +177,114 @@ def _isabet_hesapla(items):
     }
 
 
+# 4 Aralık 2026: isabet oranı 50'ye göre okunuyordu — ama hisseler genelde
+# yukarı sürüklendiği için "hiç bakmadan hep yükselir demek" de %50'nin
+# üstünde isabet alır. Doğru kıyas, aynı tezler ve aynı tarih aralıkları
+# üzerinde bu taban oran ile endeksin aynı aralıktaki hareketidir (yöntem:
+# arXiv 2607.12248 "When Directional Accuracy Lies" — TimesFM araştırması
+# sırasında bulundu). Tez bazında hiç ölçülmüyordu.
+ENDEKS = {"BIST": BENCH["BIST100"], "US": BENCH["S&P500"]}
+KAPANIS_SAATI_UTC = {"BIST": 15, "US": 21}   # seans kapanışı, yaklaşık
+
+
+def _endeks_kapanislari(baslangic):
+    """Tez dönemini kapsayan günlük endeks kapanışları: {piyasa: Series}."""
+    seriler = {}
+    for piyasa, tkr in ENDEKS.items():
+        df = yf.download(tkr, start=baslangic.isoformat(), progress=False,
+                         auto_adjust=True)
+        closes = df["Close"]
+        if hasattr(closes, "columns"):  # tek sembolde de MultiIndex dönebiliyor
+            closes = closes.iloc[:, 0]
+        closes = closes.dropna()
+        if getattr(closes.index, "tz", None) is not None:
+            closes.index = closes.index.tz_localize(None)
+        seriler[piyasa] = closes
+    return seriler
+
+
+def _endeks_o_an(seri, an, piyasa):
+    """`an` itibarıyla bilinen son endeks kapanışı: o günün seansı kapanmışsa
+    o günün, kapanmamışsa bir önceki işlem gününün kapanışı. Tez fiyatları seans
+    içi anlık fiyat olduğundan yarım günlük bir sapma kalır — iki uçta aynı kural
+    uygulandığı için yöne dönük yanlılık yaratmaz, sadece gürültü ekler."""
+    gun = an.date() if an.hour >= KAPANIS_SAATI_UTC[piyasa] else an.date() - timedelta(days=1)
+    deger = seri.asof(pd.Timestamp(gun))
+    return float(deger) if pd.notna(deger) else None
+
+
+def _kiyas_hesapla(items):
+    """Aynı tezler, aynı tarih aralıkları üzerinde:
+    - hep_yukselir_isabet: hiç bakmadan "yükselir" deseydik isabet (taban oran)
+    - fazla_isabet: sistemin isabeti eksi taban oran — asıl yön becerisi
+    - mcnemar: iki kural aynı tezde ayrıştığında kim haklı çıktı (yükseliş
+      tezlerinde ikisi aynı şeyi söyler; farkı yalnız düşüş tezleri yaratır)
+    - ort_getiri = ort_endeks_katkisi + ort_alfa: getirinin ne kadarı sadece
+      endeksin tez yönünde gitmesinden, ne kadarı hisse seçiminden geliyor
+    - alfa_t / alfa_ga95: seçim becerisi sıfırdan anlamlı biçimde farklı mı"""
+    n = len(items)
+    sistem = [it["pct"] > 0 for it in items]
+    taban = [round(it["ham"], 2) > 0 for it in items]
+    lehte = sum(1 for s, t in zip(sistem, taban) if s and not t)
+    aleyhte = sum(1 for s, t in zip(sistem, taban) if t and not s)
+    alfalar = [it["sign"] * (it["ham"] - it["endeks"]) for it in items]
+    ort_alfa = sum(alfalar) / n
+    se = None
+    if n > 1:
+        var = sum((a - ort_alfa) ** 2 for a in alfalar) / (n - 1)
+        se = (var / n) ** 0.5
+    return {
+        "n": n,
+        "sistem_isabet": round(sum(sistem) / n, 3),
+        "hep_yukselir_isabet": round(sum(taban) / n, 3),
+        "fazla_isabet": round((lehte - aleyhte) / n, 3),
+        "mcnemar_lehte": lehte,
+        "mcnemar_aleyhte": aleyhte,
+        "mcnemar_z": round((lehte - aleyhte) / (lehte + aleyhte) ** 0.5, 2) if lehte + aleyhte else None,
+        "ort_getiri_pct": round(sum(it["sign"] * it["ham"] for it in items) / n, 2),
+        "ort_endeks_katkisi_pct": round(sum(it["sign"] * it["endeks"] for it in items) / n, 2),
+        "ort_alfa_pct": round(ort_alfa, 2),
+        "alfa_pozitif_oran": round(sum(1 for a in alfalar if a > 0) / n, 3),
+        "alfa_t": round(ort_alfa / se, 2) if se else None,
+        "alfa_ga95": [round(ort_alfa - 1.96 * se, 2), round(ort_alfa + 1.96 * se, 2)] if se else None,
+    }
+
+
+def _piyasa_kiyasi(gains):
+    """Her teze açılış→kapanış aralığındaki endeks getirisini ("endeks") ekler;
+    genel + piyasa + yön kırılımında kıyas döner. Yeterli veri yoksa None."""
+    tarihli = [g for g in gains
+               if g["acilis"] and g["kapanis"] and g["piyasa"] in ENDEKS]
+    if len(tarihli) < MIN_THESES:
+        return None
+    seriler = _endeks_kapanislari(min(g["acilis"] for g in tarihli).date() - timedelta(days=10))
+    for g in tarihli:
+        seri = seriler.get(g["piyasa"])
+        if seri is None or seri.empty:
+            continue
+        bas = _endeks_o_an(seri, g["acilis"], g["piyasa"])
+        son = _endeks_o_an(seri, g["kapanis"], g["piyasa"])
+        if bas and son:
+            g["endeks"] = (son / bas - 1) * 100
+    olculen = [g for g in gains if "endeks" in g]
+    if len(olculen) < MIN_THESES:
+        return None
+
+    def kirilim(anahtar):
+        gruplar = {}
+        for g in olculen:
+            gruplar.setdefault(g[anahtar], []).append(g)
+        return {k: _kiyas_hesapla(v) for k, v in gruplar.items() if len(v) >= MIN_THESES}
+
+    return {
+        "genel": _kiyas_hesapla(olculen),
+        "piyasalar": kirilim("piyasa"),
+        "yonler": kirilim("yon"),
+        "olculemeyen": len(gains) - len(olculen),
+        "endeksler": ENDEKS,
+    }
+
+
 def thesis_scope():
     """Çözülmüş tezlerden isabet + expectancy (plan 7.4). Deneme portföyünden
     bağımsızdır — sistemin öğrenme/başarı ölçüsü tezlerin kendisidir.
@@ -187,7 +296,7 @@ def thesis_scope():
     (kaynak × güven kırılımı, isabet_karnesi view'ıyla aynı gruplama ama
     yüzdesel büyüklüklerle) bunu görünür kılar."""
     resolved = (storage.get_client().table("theses")
-                .select("id,symbol,direction,status,entry_price_ref,kaynak,final_confidence,created_at")
+                .select("id,symbol,direction,status,entry_price_ref,kaynak,final_confidence,created_at,market")
                 .in_("status", ["hedefe_ulasti", "tez_bozuldu", "suresi_doldu"])
                 .not_.is_("entry_price_ref", "null").execute().data)
     gains = []
@@ -200,19 +309,23 @@ def thesis_scope():
         ref = float(t["entry_price_ref"])
         son = float(checks[0]["price_at_check"])
         sign = 1 if t["direction"] == "yukselis" else -1
-        gun = None
+        gun = acilis = kapanis = None
         try:
             acilis = datetime.fromisoformat(t["created_at"].replace("Z", "+00:00"))
             kapanis = datetime.fromisoformat(checks[0]["checked_at"].replace("Z", "+00:00"))
             gun = round((kapanis - acilis).total_seconds() / 86400, 1)
         except (TypeError, ValueError, KeyError):
-            pass
+            acilis = kapanis = None
+        ham = (son - ref) / ref * 100
         gains.append({
             "symbol": t["symbol"], "status": t["status"],
             "kaynak": t.get("kaynak") or "haber",
             "final_confidence": t.get("final_confidence") or "dusuk",
-            "pct": round((son - ref) / ref * 100 * sign, 2),
+            "pct": round(ham * sign, 2),
             "gun": gun,
+            # piyasa kıyası için (çıktıya yazılmaz):
+            "ham": ham, "sign": sign, "yon": t["direction"], "piyasa": t.get("market"),
+            "acilis": acilis, "kapanis": kapanis,
         })
 
     n = len(gains)
@@ -237,6 +350,20 @@ def thesis_scope():
         segmentler.append({"kaynak": kaynak, "final_confidence": guven, **_isabet_hesapla(items)})
     segmentler.sort(key=lambda s: -s["n"])
     out["segmentler"] = segmentler
+
+    try:
+        kiyas = _piyasa_kiyasi(gains)
+        if kiyas:
+            out["kiyas"] = kiyas
+            for s in segmentler:
+                items = [g for g in segment_gruplari[(s["kaynak"], s["final_confidence"])]
+                         if "endeks" in g]
+                if len(items) >= MIN_THESES:
+                    k = _kiyas_hesapla(items)
+                    s["fazla_isabet"] = k["fazla_isabet"]
+                    s["ort_alfa_pct"] = k["ort_alfa_pct"]
+    except Exception as e:  # kıyas ek bilgi — çökerse ana metrikler yine yazılsın
+        out["notlar"].append(f"piyasa kıyası hesaplanamadı: {type(e).__name__}: {e}")
     return out
 
 
